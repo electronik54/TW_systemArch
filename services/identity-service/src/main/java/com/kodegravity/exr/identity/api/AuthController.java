@@ -1,6 +1,7 @@
 package com.kodegravity.exr.identity.api;
 
 import com.kodegravity.exr.identity.application.LoginService;
+import com.kodegravity.exr.identity.application.RefreshTokenService;
 import com.kodegravity.exr.identity.application.TokenService;
 import com.kodegravity.exr.identity.application.UserAccountService;
 import com.kodegravity.exr.identity.domain.User;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -37,14 +39,17 @@ public class AuthController {
 
     private final UserAccountService accounts;
     private final LoginService logins;
+    private final RefreshTokenService sessions;
     /** Shared key a service presents to get a token of its own (7.6). */
     private final String serviceKey;
 
     public AuthController(UserAccountService accounts,
                           LoginService logins,
+                          RefreshTokenService sessions,
                           @Value("${exr.identity.service-key}") String serviceKey) {
         this.accounts = accounts;
         this.logins = logins;
+        this.sessions = sessions;
         this.serviceKey = serviceKey;
     }
 
@@ -74,13 +79,56 @@ public class AuthController {
      * is expected to store it and send it later as {@code Authorization: Bearer ...}.
      */
     @PostMapping("/login")
-    public TokenResponse login(@RequestBody LoginRequest request) {
-        LoginService.IssuedToken issued = logins.login(request.email(), request.password());
+    public SessionResponse login(@RequestBody LoginRequest request) {
+        LoginService.IssuedSession session = logins.login(request.email(), request.password());
+        return SessionResponse.of(session);
+    }
 
-        return new TokenResponse(issued.accessToken(), "Bearer", issued.expiresInSeconds());
+    /**
+     * Day 5.2, the door the client uses all day without noticing: <b>trade the ticket for
+     * a new pair</b>.
+     *
+     * <p>One endpoint, three outcomes that a caller cannot tell apart - unknown token,
+     * replayed token, expired or revoked token - all {@code 401} with the same body, for
+     * the same reason the login refusal hides its cause: an attacker learning "this token
+     * existed once" is already useful.
+     *
+     * <p><b>Why the ticket travels in the body and not in a header.</b> It is not a bearer
+     * credential for the API; it is a claim ticket for this one endpoint. Putting it in
+     * {@code Authorization} would make it look like an access token and invite clients to
+     * send it everywhere.
+     *
+     * <p>{@code 200}, because nothing is created that the client can address: the new
+     * ticket replaces the old one, and the old one dies.
+     */
+    @PostMapping("/refresh")
+    public SessionResponse refresh(@RequestBody RefreshRequest request) {
+        RefreshTokenService.IssuedPair pair = sessions.refresh(request.refreshToken(), Instant.now());
+        return new SessionResponse(pair.accessToken(), "Bearer", pair.accessTokenExpiresInSeconds(),
+                pair.refreshToken(), pair.refreshTokenExpiresInSeconds());
     }
 
     public record LoginRequest(String email, String password) {
+    }
+
+    /** What the refresh door accepts: the ticket, and nothing else. */
+    public record RefreshRequest(String refreshToken) {
+    }
+
+    /**
+     * What a password login and a refresh both return: a short pass and a long ticket.
+     *
+     * <p>Kept separate from {@link TokenResponse} on purpose. A service token has no
+     * ticket, so a shared record would carry a field that is always {@code null} - an API
+     * that lies about its own shape.
+     */
+    public record SessionResponse(String accessToken, String tokenType, long expiresInSeconds,
+                                  String refreshToken, long refreshTokenExpiresInSeconds) {
+
+        static SessionResponse of(LoginService.IssuedSession session) {
+            return new SessionResponse(session.accessToken(), "Bearer", session.accessTokenExpiresInSeconds(),
+                    session.refreshToken(), session.refreshTokenExpiresInSeconds());
+        }
     }
 
     /** {@code expiresInSeconds} lets a client refresh before the token dies, not after. */

@@ -7,6 +7,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
+
 /**
  * Day 5.2: the login that hands out a token instead of asking for the password again.
  *
@@ -35,13 +37,16 @@ public class LoginService {
     private final AuthenticationManager authenticationManager;
     private final UserRepository users;
     private final TokenService tokens;
+    private final RefreshTokenService sessions;
 
     public LoginService(AuthenticationManager authenticationManager,
                         UserRepository users,
-                        TokenService tokens) {
+                        TokenService tokens,
+                        RefreshTokenService sessions) {
         this.authenticationManager = authenticationManager;
         this.users = users;
         this.tokens = tokens;
+        this.sessions = sessions;
     }
 
     /**
@@ -49,7 +54,7 @@ public class LoginService {
      *         credentials are wrong, the account is locked, or it is suspended - the
      *         caller turns all three into one 401 on purpose.
      */
-    public IssuedToken login(String email, String rawPassword) {
+    public IssuedSession login(String email, String rawPassword) {
         Authentication authentication = authenticationManager.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(email, rawPassword));
 
@@ -58,7 +63,23 @@ public class LoginService {
                         "authenticated but the row is gone: " + authentication.getName()));
 
         String token = tokens.issueAccessToken(user.getId(), user.getEmail(), user.getRole());
-        return new IssuedToken(token, TokenService.ACCESS_TOKEN_TTL.toSeconds());
+
+        // Day 5.2, second half: a login starts a SESSION, not just a token. The ticket
+        // handed out here is the only way to get another pass, and it is stored as a
+        // hash in its own family - see RefreshTokenService.openSessionFor.
+        String refreshToken = sessions.openSessionFor(user, Instant.now());
+
+        return new IssuedSession(token, TokenService.ACCESS_TOKEN_TTL.toSeconds(),
+                refreshToken, RefreshTokenService.REFRESH_TOKEN_TTL.toSeconds());
+    }
+
+    /**
+     * A password login produces two credentials, so it gets its own record. The service
+     * token below keeps {@link IssuedToken} with one field, because a service has no
+     * ticket to refresh with - an always-null field would be a lie in the API contract.
+     */
+    public record IssuedSession(String accessToken, long accessTokenExpiresInSeconds,
+                                String refreshToken, long refreshTokenExpiresInSeconds) {
     }
 
     /** What the client receives. The token, its type, and how long it lasts. */
