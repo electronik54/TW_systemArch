@@ -2,6 +2,7 @@ package com.kodegravity.exr.identity.application;
 
 import com.kodegravity.exr.identity.domain.RefreshToken;
 import com.kodegravity.exr.identity.domain.User;
+import com.kodegravity.exr.identity.domain.UserRole;
 import com.kodegravity.exr.identity.infra.RefreshTokenRepository;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
@@ -54,10 +55,14 @@ public class RefreshTokenService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final RefreshTokenRepository tokens;
+    private final RefreshTokenRevoker revoker;
     private final TokenService accessTokens;
 
-    public RefreshTokenService(RefreshTokenRepository tokens, TokenService accessTokens) {
+    public RefreshTokenService(RefreshTokenRepository tokens,
+                              RefreshTokenRevoker revoker,
+                              TokenService accessTokens) {
         this.tokens = tokens;
+        this.revoker = revoker;
         this.accessTokens = accessTokens;
     }
 
@@ -76,7 +81,10 @@ public class RefreshTokenService {
                 .orElseThrow(() -> new BadCredentialsException("Unknown refresh token"));
 
         if (token.wasAlreadyUsed()) {
-            tokens.revokeFamily(token.getFamilyId(), now);
+            // REQUIRES_NEW, not this transaction: the 401 below rolls this method's
+            // transaction back, so a revocation made in it would be undone a millisecond
+            // after it was written. RefreshTokenRevoker commits on its own.
+            revoker.revokeFamily(token.getFamilyId(), now);
             throw new BadCredentialsException("Refresh token replayed");
         }
 
@@ -87,18 +95,34 @@ public class RefreshTokenService {
         UUID replacementId = UUID.randomUUID();
         String newRawToken = randomToken();
 
+        // Read what the successor needs BEFORE the claim. claimForRotation runs a bulk
+        // UPDATE with `clearAutomatically = true`, which empties the persistence context
+        // - and `token.getUser()` is a LAZY proxy. Asking it for anything that needs the
+        // row after that point throws LazyInitializationException: no session, no load.
+        // Touching the three values here initialises the proxy while it is still managed.
+        User user = token.getUser();
+        UUID userId = user.getId();
+        String email = user.getEmail();
+        UserRole role = user.getRole();
+        UUID familyId = token.getFamilyId();
+
+        RefreshToken replacement = new RefreshToken(
+                replacementId, user, sha256(newRawToken), familyId, now.plus(REFRESH_TOKEN_TTL));
+        // The successor is written BEFORE the row that points at it. `replaced_by` is a
+        // foreign key, and Postgres checks it at statement time, not at commit - so
+        // "spend the old token and aim it at the new one" fails while the new row does not
+        // exist ("violates foreign key constraint refresh_tokens_replaced_by_fkey").
+        // The order is safe because both writes share one transaction: a failed claim
+        // throws, and the rollback takes this INSERT with it.
+        tokens.save(replacement);
+
         int claimed = tokens.claimForRotation(token.getId(), replacementId, now);
         if (claimed == 0) {
-            tokens.revokeFamily(token.getFamilyId(), now);
+            revoker.revokeFamily(familyId, now);
             throw new BadCredentialsException("Refresh token replayed");
         }
 
-        User user = token.getUser();
-        RefreshToken replacement = new RefreshToken(
-                replacementId, user, sha256(newRawToken), token.getFamilyId(), now.plus(REFRESH_TOKEN_TTL));
-        tokens.save(replacement);
-
-        String accessToken = accessTokens.issueAccessToken(user.getId(), user.getEmail(), user.getRole());
+        String accessToken = accessTokens.issueAccessToken(userId, email, role);
 
         return new IssuedPair(accessToken, TokenService.ACCESS_TOKEN_TTL.toSeconds(),
                 newRawToken, REFRESH_TOKEN_TTL.toSeconds());
