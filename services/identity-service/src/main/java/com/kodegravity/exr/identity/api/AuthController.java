@@ -6,12 +6,14 @@ import com.kodegravity.exr.identity.application.TokenService;
 import com.kodegravity.exr.identity.application.UserAccountService;
 import com.kodegravity.exr.identity.domain.User;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
@@ -109,6 +111,25 @@ public class AuthController {
     }
 
     public record LoginRequest(String email, String password) {
+    }
+
+    /**
+     * Ends this session. The ticket says which family, so nothing else is needed.
+     *
+     * <p>{@code 204 No Content} for every input that parses - a real ticket, an expired
+     * one, one already revoked, or a random string. That uniformity is the point: a
+     * caller must not be able to use logout as a probe for which tokens exist. It also
+     * makes the endpoint safe to retry, which matters because a client may lose the
+     * connection after the server has already done the work.
+     *
+     * <p><b>What it deliberately does not do:</b> it does not touch the access token. That
+     * token stays valid until it expires - a stateless token cannot be recalled, which is
+     * exactly why its lifetime is fifteen minutes and why Day 5.5 exists.
+     */
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(@RequestBody RefreshRequest request) {
+        sessions.logout(request.refreshToken(), Instant.now());
     }
 
     /** What the refresh door accepts: the ticket, and nothing else. */

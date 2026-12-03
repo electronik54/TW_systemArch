@@ -122,10 +122,38 @@ public class RefreshTokenService {
             throw new BadCredentialsException("Refresh token replayed");
         }
 
-        String accessToken = accessTokens.issueAccessToken(userId, email, role);
+        String accessToken = accessTokens.issueUserAccessToken(userId, email, role, familyId);
 
         return new IssuedPair(accessToken, TokenService.ACCESS_TOKEN_TTL.toSeconds(),
                 newRawToken, REFRESH_TOKEN_TTL.toSeconds());
+    }
+
+    /**
+     * Ends one session: the ticket identifies the family, and the family is revoked.
+     *
+     * <p><b>Why the client sends a ticket and not a family id.</b> A family id is not a
+     * secret - it travels in nothing, but it is guessable arithmetic away from any other
+     * uuid the client has seen. If logout accepted one, any user could end another
+     * user's session by naming it. The ticket is the credential, so the ticket is what
+     * the server is told, and the family is <em>derived</em>: hash it, find the row, read
+     * the family from the row.
+     *
+     * <p><b>Why it revokes instead of deleting.</b> A deleted row makes a later replay
+     * indistinguishable from a token that never existed; a revoked row keeps the trail
+     * and lets an operator answer "did the user end this session, or did we kill it?".
+     *
+     * <p><b>Why it answers the same thing for every input.</b> Unknown token, expired
+     * token, already-revoked token, correct token - all {@code 204}. Logout is
+     * idempotent, and a client that could tell "this token existed" from "it did not"
+     * would have an oracle for guessing tokens.
+     *
+     * <p>No {@code @Transactional} here on purpose: the lookup is one read and the kill
+     * is a separate committed transaction owned by {@link RefreshTokenRevoker}. There is
+     * no unit of work that both must belong to.
+     */
+    public void logout(String presentedToken, Instant now) {
+        tokens.findByTokenHash(sha256(presentedToken))
+                .ifPresent(token -> revoker.revokeFamily(token.getFamilyId(), now));
     }
 
     /**
@@ -137,13 +165,22 @@ public class RefreshTokenService {
      * return statement.
      */
     @Transactional
-    public String openSessionFor(User user, Instant now) {
+    public OpenedSession openSessionFor(User user, Instant now) {
         String rawToken = randomToken();
 
-        tokens.save(new RefreshToken(
-                UUID.randomUUID(), user, sha256(rawToken), UUID.randomUUID(), now.plus(REFRESH_TOKEN_TTL)));
+        // Day 5.5: the caller needs the family id, because it goes into the access
+        // token as `sid`. Handing it back here keeps one source of truth: the session
+        // is created first, and its id is then stamped into every pass minted for it.
+        UUID familyId = UUID.randomUUID();
 
-        return rawToken;
+        tokens.save(new RefreshToken(
+                UUID.randomUUID(), user, sha256(rawToken), familyId, now.plus(REFRESH_TOKEN_TTL)));
+
+        return new OpenedSession(rawToken, familyId);
+    }
+
+    /** What a new session yields: the ticket to hand the client, and the session id. */
+    public record OpenedSession(String refreshToken, UUID familyId) {
     }
 
     /** What the client receives: a pass, and the ticket that replaces it later. */

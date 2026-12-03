@@ -62,15 +62,20 @@ public class LoginService {
                 .orElseThrow(() -> new IllegalStateException(
                         "authenticated but the row is gone: " + authentication.getName()));
 
-        String token = tokens.issueAccessToken(user.getId(), user.getEmail(), user.getRole());
-
-        // Day 5.2, second half: a login starts a SESSION, not just a token. The ticket
+        // Day 5.2, first half: a login starts a SESSION, not just a token. The ticket
         // handed out here is the only way to get another pass, and it is stored as a
         // hash in its own family - see RefreshTokenService.openSessionFor.
-        String refreshToken = sessions.openSessionFor(user, Instant.now());
+        //
+        // Day 5.5: the session comes FIRST, because its id goes into the access token
+        // as `sid`. Minting the pass before the session existed would produce a token
+        // that names something the database has never heard of.
+        RefreshTokenService.OpenedSession session = sessions.openSessionFor(user, Instant.now());
+
+        String token = tokens.issueUserAccessToken(
+                user.getId(), user.getEmail(), user.getRole(), session.familyId());
 
         return new IssuedSession(token, TokenService.ACCESS_TOKEN_TTL.toSeconds(),
-                refreshToken, RefreshTokenService.REFRESH_TOKEN_TTL.toSeconds());
+                session.refreshToken(), RefreshTokenService.REFRESH_TOKEN_TTL.toSeconds());
     }
 
     /**

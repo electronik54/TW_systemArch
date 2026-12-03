@@ -79,7 +79,16 @@ The full list is `plan.md` §1. The six that cause real damage if forgotten:
    picture**, because "nothing moved" is half the lesson — and `git_recap.md` is where the whole flow
    is practised on a disposable sandbox.
 
+7. **New technology is taught before it is used** (`teaching-protocol.md`). If a change
+   introduces a technology the user has never run (Redis, Kafka, Docker, Terraform…), stop:
+   explain what it is, how to poke at it by hand, and what it looks like from the inside, and
+   let the user *see it running* before any code depends on it. One file per turn, with a
+   data-and-control flow diagram, then wait. Code that arrives before the concept is a code
+   dump with a smile.
+
 Also: `plan.md` §1.1 records that threading, third-party API access and circuit breakers are
+**three separate topics** — do not re-bundle them.
+
 **three separate topics** — do not re-bundle them.
 
 ## 7. How to resume work

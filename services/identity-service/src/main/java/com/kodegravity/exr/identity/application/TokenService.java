@@ -10,6 +10,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -60,11 +61,16 @@ public class TokenService {
     /**
      * Builds the claims and signs them. Returns the compact string a client sends back
      * as {@code Authorization: Bearer <token>}.
+     *
+     * @param sessionId the refresh-token family this token belongs to (Day 5.5) - never
+     *                  null. A user token always names its session, because a token that
+     *                  nothing can deny is exactly what the resource server now refuses.
+     *                  Service tokens are minted by {@link #issueServiceToken(String)}.
      */
-    public String issueAccessToken(UUID userId, String email, UserRole role) {
+    public String issueUserAccessToken(UUID userId, String email, UserRole role, UUID sessionId) {
         Instant now = Instant.now();
 
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                 .issuer(issuer)
                 .audience(List.of(audience))
                 .subject(userId.toString())
@@ -73,10 +79,11 @@ public class TokenService {
                 .id(UUID.randomUUID().toString())
                 .claim("email", email)
                 .claim("roles", List.of("ROLE_" + role.name()))
-                .build();
+                .claim("sid", Objects.requireNonNull(sessionId, "a user token must name its session")
+                        .toString());
 
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
-        return sign(header, claims);
+        return sign(header, claims.build());
     }
 
     /** Five minutes: a service token is used immediately and never cached for long. */

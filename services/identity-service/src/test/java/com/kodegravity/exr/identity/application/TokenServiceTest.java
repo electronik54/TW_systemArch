@@ -56,7 +56,7 @@ class TokenServiceTest {
     void tokenCarriesTheClaims() {
         UUID userId = UUID.randomUUID();
 
-        String token = tokenService.issueAccessToken(userId, "alice@example.com", UserRole.FREE_USER);
+        String token = tokenService.issueUserAccessToken(userId, "alice@example.com", UserRole.FREE_USER, UUID.randomUUID());
 
         // header . payload . signature
         assertThat(token.split("\\.")).hasSize(3);
@@ -75,7 +75,7 @@ class TokenServiceTest {
     @Test
     @DisplayName("changing the payload invalidates the signature, so the token stops decoding")
     void tamperedPayloadIsRejected() {
-        String token = tokenService.issueAccessToken(UUID.randomUUID(), "bob@example.com", UserRole.PAID_USER);
+        String token = tokenService.issueUserAccessToken(UUID.randomUUID(), "bob@example.com", UserRole.PAID_USER, UUID.randomUUID());
         String[] parts = token.split("\\.");
 
         // Flip one character inside the payload, leaving it valid base64url so the

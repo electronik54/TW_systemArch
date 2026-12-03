@@ -1,5 +1,6 @@
 package com.kodegravity.exr.identity.application;
 
+import com.kodegravity.exr.common.security.RevokedSessionStore;
 import com.kodegravity.exr.identity.infra.RefreshTokenRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -33,19 +34,34 @@ import java.util.UUID;
 public class RefreshTokenRevoker {
 
     private final RefreshTokenRepository tokens;
+    private final RevokedSessionStore revokedSessions;
 
-    public RefreshTokenRevoker(RefreshTokenRepository tokens) {
+    public RefreshTokenRevoker(RefreshTokenRepository tokens, RevokedSessionStore revokedSessions) {
         this.tokens = tokens;
+        this.revokedSessions = revokedSessions;
     }
 
     /**
      * Revokes every live token in the family and commits, whatever the caller does next.
+     *
+     * <p>Day 5.5 adds the second half: the family id is also written to Redis, which is
+     * what denies the <b>access</b> tokens already minted for this session. Without it,
+     * logout ends the ability to get a new pass and leaves the current one working for
+     * its full fifteen minutes.
+     *
+     * <p><b>Why here and not in the callers.</b> This is the single chokepoint both
+     * endings share - a logout and a detected replay - so the denylist cannot be
+     * forgotten on one of them. The Redis write is not transactional with the SQL one:
+     * if it fails, the refresh tokens are still dead and the store logs a warning; the
+     * window reopens for at most one token lifetime, which is the honest bound.
      *
      * @return how many rows were still alive - a useful number for a log line, because
      *         "0" means the family was already dead and this was a late duplicate
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public int revokeFamily(UUID familyId, Instant now) {
-        return tokens.revokeFamily(familyId, now);
+        int alive = tokens.revokeFamily(familyId, now);
+        revokedSessions.revoke(familyId);
+        return alive;
     }
 }
