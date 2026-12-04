@@ -1,5 +1,6 @@
 package com.kodegravity.exr.common.autoconfigure;
 
+import com.kodegravity.exr.common.security.RevokedSessionStore;
 import com.kodegravity.exr.common.web.CorrelationIdFilter;
 import com.kodegravity.exr.common.web.GlobalExceptionHandler;
 import org.junit.jupiter.api.DisplayName;
@@ -26,12 +27,23 @@ class ExrCommonAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(ExrCommonAutoConfiguration.class));
 
     @Test
-    @DisplayName("a servlet web application gets the filter and the error handler")
+    @DisplayName("a servlet web application gets the filter, the error handler and the denylist")
     void registersBeansInServletApplication() {
         servletRunner.run(context -> {
             assertThat(context).hasSingleBean(CorrelationIdFilter.class);
             assertThat(context).hasSingleBean(GlobalExceptionHandler.class);
+            assertThat(context).hasSingleBean(RevokedSessionStore.class);
         });
+    }
+
+    @Test
+    @DisplayName("the denylist starts with no Redis nearby, and a custom TTL is still parsed")
+    void revokedSessionStoreStartsWithoutRedisAndParsesATtl() {
+        servletRunner.withPropertyValues("exr.security.revocation.ttl=90s")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(RevokedSessionStore.class);
+                });
     }
 
     @Test
