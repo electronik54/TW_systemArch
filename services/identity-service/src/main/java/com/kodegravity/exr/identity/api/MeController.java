@@ -11,6 +11,18 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * {@code GET /api/users/me}: who am I, answered from the {@code users} table.
+ *
+ * <p>The first endpoint that works only because the token is real - anything unsigned, expired or
+ * aimed at another audience was refused before this method ran. It reads the database instead of
+ * echoing the claims, because a claim says who the token was minted for, up to a token lifetime
+ * ago, while the account may since be locked, renamed or deleted; the {@code sub} claim is only a
+ * lookup key.
+ *
+ * <p>The id comes from {@code @AuthenticationPrincipal}, not from the path, so there is no
+ * parameter a caller could tamper with to ask about somebody else.
+ */
 @RestController
 @RequestMapping("/api/users")
 public class MeController {
@@ -21,20 +33,6 @@ public class MeController {
         this.userAccountService = userAccountService;
     }
 
-    /**
-     * Day 5.2's answer to "who am I", and the first endpoint that only works because
-     * the token is real: the framework already rejected anything unsigned, expired, or
-     * aimed at another audience before this method ran.
-     *
-     * <p><b>Why it reads the database instead of echoing the claims.</b> The claims say
-     * who the token <em>was minted for</em> - up to fifteen minutes ago. The account may
-     * have been locked, renamed, or deleted since. A caller asking "who am I" wants the
-     * present answer, so the {@code sub} claim is used only as a lookup key.
-     *
-     * <p><b>Why the id comes from the token and not from the path.</b> Taking it from
-     * {@code @AuthenticationPrincipal} makes it impossible for a caller to ask about
-     * somebody else: there is no parameter to tamper with.
-     */
     @GetMapping("/me")
     public AccountDetails me(@AuthenticationPrincipal Jwt jwt) {
         return userAccountService.detailsOf(UUID.fromString(jwt.getSubject()));

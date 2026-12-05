@@ -12,27 +12,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 /**
  * Turns a business refusal into an HTTP answer a client can act on.
  *
- * <p>Why this exists, measured: without it, registering a taken email produced
- * {@code 500 Unexpected error} — the correct outcome (no duplicate row, thanks to
- * the unique index) with the wrong explanation. A 500 tells an integration "the
- * server is broken, retry or page someone"; {@code 409 Conflict} tells it "the
- * request was understood and refused on its merits", and the body names the field
- * so a form can highlight it.
- *
- * <p>Why the handler is per service and not in {@code exr-common}: a shared handler
- * would have to know every domain exception in the platform, which is exactly the
- * coupling the common library must avoid. It shares the <em>shape</em>
- * ({@link ProblemSupport}) and nothing else.
+ * <p>Without it a taken email answers {@code 500}, which says "the server is broken, retry or page
+ * someone"; {@code 409} says "understood, refused on its merits". The handler is per service and
+ * not in {@code exr-common}, because a shared one would have to know every domain exception in the
+ * platform. It shares only the shape ({@link ProblemSupport}).
  */
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
-    /**
-     * 409 is the honest status for "this state already exists". 400 would blame
-     * the request's syntax, which is fine, and 422 is used by some APIs for the
-     * same idea — 409 is the one that says "the conflict is with data, not
-     * grammar".
-     */
+    /** 409: the conflict is with data already stored, not with the request's grammar. */
     @ExceptionHandler(EmailAlreadyUsedException.class)
     public ProblemDetail emailAlreadyUsed(EmailAlreadyUsedException exception) {
         return ProblemSupport.create(
@@ -43,12 +31,10 @@ public class ApiExceptionHandler {
     }
 
     /**
-     * 400, because nothing is in conflict and nothing exists yet: the request
-     * itself is not acceptable.
+     * 400: nothing conflicts and nothing exists yet - the request itself is not acceptable.
      *
-     * <p>The violations ride along as an extension member so a form can mark the
-     * password field, while {@code detail} stays a single readable sentence for
-     * anybody reading a log.
+     * <p>The violations ride along so a form can mark the password field, while {@code detail}
+     * stays one readable sentence for whoever reads the log.
      */
     @ExceptionHandler(WeakPasswordException.class)
     public ProblemDetail weakPassword(WeakPasswordException exception) {
@@ -62,19 +48,17 @@ public class ApiExceptionHandler {
     }
 
     /**
-     * 401 for every way a login can fail: wrong password, unknown email, locked
-     * account, suspended account.
+     * 401 for all four ways a login fails: wrong password, unknown email, locked account, suspended
+     * account.
      *
-     * <p><b>One status and one sentence for four causes, on purpose.</b> A message that
-     * distinguishes "no such email" from "wrong password" turns the endpoint into an
-     * account-enumeration oracle: an attacker learns which addresses are registered
-     * without guessing a single password. The detailed reason is already in the
-     * database ({@code failed_attempts}, {@code locked_until}) and in the audit trail,
-     * which is where an operator should look.
+     * <p>One status and one sentence on purpose. A message that separates "no such email" from
+     * "wrong password" turns this endpoint into an account-enumeration oracle: an attacker learns
+     * which addresses are registered without guessing a password. The real reason is still in the
+     * database ({@code failed_attempts}, {@code locked_until}) and the audit trail, where an
+     * operator looks.
      *
-     * <p>{@code AuthenticationException} is the Spring parent of
-     * {@code BadCredentialsException}, {@code LockedException} and
-     * {@code DisabledException}, so one handler covers the three refusals our
+     * <p>{@code AuthenticationException} is the parent of {@code BadCredentialsException},
+     * {@code LockedException} and {@code DisabledException}, so one handler covers every refusal
      * {@code DbUserDetailsService} can produce.
      */
     @ExceptionHandler(AuthenticationException.class)

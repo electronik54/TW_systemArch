@@ -1,6 +1,7 @@
 package com.kodegravity.exr.identity.application;
 
 import com.kodegravity.exr.identity.domain.UserRole;
+import com.kodegravity.exr.identity.infra.TokenProperties;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -45,8 +47,12 @@ class TokenServiceTest {
     private static final String ISSUER = "exr-identity";
     private static final String AUDIENCE = "exr-api";
 
+    // Built by hand so the test does not depend on application.yml: 15m / 5m / 30d / 5m.
+    private static final TokenProperties PROPERTIES = new TokenProperties(
+            Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofDays(30), Duration.ofMinutes(5));
+
     private final TokenService tokenService = new TokenService(
-            new NimbusJwtEncoder(new ImmutableSecret<>(KEY)), ISSUER, AUDIENCE);
+            new NimbusJwtEncoder(new ImmutableSecret<>(KEY)), ISSUER, AUDIENCE, PROPERTIES);
 
     private final JwtDecoder decoder =
             NimbusJwtDecoder.withSecretKey(KEY).macAlgorithm(MacAlgorithm.HS256).build();

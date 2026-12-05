@@ -59,7 +59,21 @@ exr:
     # how a caller is allowed to ASK for a token. Nested one level deeper it would
     # become `exr.identity.jwt.service-key`, and the service would refuse to start with
     # "Could not resolve placeholder", which is the mistake this comment prevents.
-    # Development value, like the signing secret above: production reads it from
-    # Secrets Manager and rotates it.
+    # Development value, like the signing secret above: in GCP it comes from Secret Manager,
+    # rotated, and nothing secret is ever written into this file.
     service-key: ${EXR_SERVICE_KEY:exr-dev-only-service-key}
+    # Token lifetimes for this service. Always write the unit: a bare number means milliseconds.
+    tokens:
+      # How long a user's access token stays valid after sign-in or refresh.
+      # A logged-out session's token is refused for at least this long.
+      access: 15m
+      # How long a service token stays valid. Short, because it is used on the next call and
+      # never cached; it carries no session id, so it cannot be revoked early.
+      service: 5m
+      # How long a refresh ticket stays valid before the user must sign in again.
+      refresh: 30d
+      # Margin added only to the revoked-session marker in Redis, never to a token lifetime, so
+      # the marker outlives the access token on a service whose clock is minutes off.
+      # Marker TTL in Redis = access + clock-slack (15m + 5m = 20m here).
+      clock-slack: 5m
 

@@ -4,6 +4,7 @@ import com.kodegravity.exr.identity.domain.RefreshToken;
 import com.kodegravity.exr.identity.domain.User;
 import com.kodegravity.exr.identity.domain.UserRole;
 import com.kodegravity.exr.identity.infra.RefreshTokenRepository;
+import com.kodegravity.exr.identity.infra.TokenProperties;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,10 +45,12 @@ import java.util.UUID;
 public class RefreshTokenService {
 
     /**
-     * Absolute, not sliding. An endlessly renewable credential is a password that never
-     * changes, and the user would never be asked to prove anything again.
+     * Absolute, not sliding: an endlessly renewable credential is a password that never changes, and
+     * the user would never be asked to prove anything again. The value comes from application.yml.
      */
-    public static final Duration REFRESH_TOKEN_TTL = Duration.ofDays(30);
+    public Duration refreshTokenTtl() {
+        return properties.refresh();
+    }
 
     /** 32 random bytes = 256 bits. Guessing one is not a threat model, it is arithmetic. */
     private static final int TOKEN_BYTES = 32;
@@ -57,13 +60,16 @@ public class RefreshTokenService {
     private final RefreshTokenRepository tokens;
     private final RefreshTokenRevoker revoker;
     private final TokenService accessTokens;
+    private final TokenProperties properties;
 
     public RefreshTokenService(RefreshTokenRepository tokens,
-                              RefreshTokenRevoker revoker,
-                              TokenService accessTokens) {
+                               RefreshTokenRevoker revoker,
+                               TokenService accessTokens,
+                               TokenProperties properties) {
         this.tokens = tokens;
         this.revoker = revoker;
         this.accessTokens = accessTokens;
+        this.properties = properties;
     }
 
     /**
@@ -107,7 +113,7 @@ public class RefreshTokenService {
         UUID familyId = token.getFamilyId();
 
         RefreshToken replacement = new RefreshToken(
-                replacementId, user, sha256(newRawToken), familyId, now.plus(REFRESH_TOKEN_TTL));
+                replacementId, user, sha256(newRawToken), familyId, now.plus(refreshTokenTtl()));
         // The successor is written BEFORE the row that points at it. `replaced_by` is a
         // foreign key, and Postgres checks it at statement time, not at commit - so
         // "spend the old token and aim it at the new one" fails while the new row does not
@@ -124,8 +130,8 @@ public class RefreshTokenService {
 
         String accessToken = accessTokens.issueUserAccessToken(userId, email, role, familyId);
 
-        return new IssuedPair(accessToken, TokenService.ACCESS_TOKEN_TTL.toSeconds(),
-                newRawToken, REFRESH_TOKEN_TTL.toSeconds());
+        return new IssuedPair(accessToken, accessTokens.accessTokenTtl().toSeconds(),
+                newRawToken, refreshTokenTtl().toSeconds());
     }
 
     /**
@@ -174,7 +180,7 @@ public class RefreshTokenService {
         UUID familyId = UUID.randomUUID();
 
         tokens.save(new RefreshToken(
-                UUID.randomUUID(), user, sha256(rawToken), familyId, now.plus(REFRESH_TOKEN_TTL)));
+                UUID.randomUUID(), user, sha256(rawToken), familyId, now.plus(refreshTokenTtl())));
 
         return new OpenedSession(rawToken, familyId);
     }
