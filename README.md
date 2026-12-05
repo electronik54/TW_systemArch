@@ -14,7 +14,7 @@ subscribers before they miss them — by email and calendar reminder.
 
 Microservices from a monorepo — `api-gateway`, `identity`, `catalog`, `notification`, `payment`
 (+ an optional thin `graphql-bff`) — database per service, Kafka for domain events via a
-transactional outbox, SQS/SNS for fan-out and delayed reminders, Redis for cache and rate limiting.
+transactional outbox, Pub/Sub for fan-out and delayed reminders, Redis for cache and rate limiting.
 
 Full rationale: `resources/docs/plan.md` sections 3, 3.1, 3.4.
 
@@ -23,7 +23,7 @@ Full rationale: `resources/docs/plan.md` sections 3, 3.1, 3.4.
 | Requirement | Why |
 |---|---|
 | **JDK 21** | The build targets Java 21. `JAVA_HOME` must point at it — Maven reads `JAVA_HOME`, not the `java` on `PATH` |
-| **Docker Desktop** | Required from Day 2 onwards (PostgreSQL, Redis, Kafka, LocalStack) |
+| **Docker Desktop** | Required from Day 2 onwards (PostgreSQL, Redis, Kafka, Pub/Sub emulator) |
 
 Maven itself is **not** a prerequisite — it is pinned by the wrapper.
 
@@ -46,7 +46,7 @@ mvnw / mvnw.cmd          Maven wrapper (pinned to 3.9.15)
 .editorconfig            Editor-agnostic formatting: UTF-8, LF, 4-space indent
 libs/exr-common          shared web/observability primitives — never domain entities
 services/                independently deployable Spring Boot services
-infra/                   docker-compose for local dev, Terraform for AWS
+infra/                   docker-compose for local dev, Terraform for GCP
 ui/web/                  React + TypeScript SPA
 resources/docs/          plan.md (curriculum + decisions + progress), projectDetails.md (spec)
 ```
@@ -64,6 +64,6 @@ resources/docs/          plan.md (curriculum + decisions + progress), projectDet
 
 - **Conventional Commits** — `feat:`, `fix:`, `test:`, `docs:`, `chore:`, `infra:`
 - **UTF-8, LF line endings**, 4-space indent for Java and 2-space for YAML/JSON/TS (see `.editorconfig`)
-- **No secrets in the repository** — `.env` is git-ignored; cloud secrets live in AWS Secrets Manager
+- **No secrets in the repository** — `.env` is git-ignored; cloud secrets live in Google Secret Manager
 - **Errors** use RFC 7807 `ProblemDetail` with a correlation id
 - **Never expose JPA entities** from a controller — API DTOs are records

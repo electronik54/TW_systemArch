@@ -2,6 +2,7 @@ package com.kodegravity.exr.identity;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 
 /**
  * The identity service: users, credentials, account states, and — from Day 5 —
@@ -18,6 +19,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * simply never found.
  */
 @SpringBootApplication
+@ConfigurationPropertiesScan
 public class IdentityServiceApplication {
 
     public static void main(String[] args) {

@@ -1,35 +1,31 @@
 package com.kodegravity.exr.identity.api;
 
 import com.kodegravity.exr.identity.application.LoginService;
+import com.kodegravity.exr.identity.application.RefreshTokenService;
 import com.kodegravity.exr.identity.application.TokenService;
 import com.kodegravity.exr.identity.application.UserAccountService;
 import com.kodegravity.exr.identity.domain.User;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
- * The registration door. Deliberately thin: it translates JSON, calls one
- * service method, and maps the result to a status code. No hashing, no
- * validation logic, no repository.
+ * The doors: register, login, refresh, logout, service-token.
  *
- * <p><b>Why the response is a record and not the {@link User} entity.</b> An
- * entity is a live database object with a version counter and a password hash on
- * it. Serialising it would publish the hash and tie the API's shape to the table's
- * shape, so a column rename would become a breaking API change.
- *
- * <p><b>What it returns:</b> the id, the email as stored, and the role - enough
- * for a client to show "welcome", and nothing that could be replayed or cracked.
- * The status is {@code 201 Created} with a {@code Location} header, because the
- * request created a resource and a client may want to fetch it later.
+ * <p>Deliberately thin - JSON in, one service call, status code out. No hashing, no validation,
+ * no repository. Responses are records, never the {@link User} entity: an entity carries the
+ * password hash and would tie the API's shape to the table's.
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -37,17 +33,21 @@ public class AuthController {
 
     private final UserAccountService accounts;
     private final LoginService logins;
+    private final RefreshTokenService sessions;
     /** Shared key a service presents to get a token of its own (7.6). */
     private final String serviceKey;
 
     public AuthController(UserAccountService accounts,
                           LoginService logins,
+                          RefreshTokenService sessions,
                           @Value("${exr.identity.service-key}") String serviceKey) {
         this.accounts = accounts;
         this.logins = logins;
+        this.sessions = sessions;
         this.serviceKey = serviceKey;
     }
 
+    /** 201 with a {@code Location} header: the request created a user a client may fetch later. */
     @PostMapping("/register")
     public ResponseEntity<Registered> register(@RequestBody RegisterRequest request) {
         User user = accounts.register(request.email(), request.password());
@@ -62,25 +62,63 @@ public class AuthController {
     }
 
     /**
-     * Day 5.2: the door that returns a token.
-     *
-     * <p>{@code 200}, not {@code 201}: a login creates nothing on the server, so
-     * "created" would be a lie. A refusal is {@code 401} from
-     * {@code ApiExceptionHandler}, and it deliberately does not say whether the email
-     * exists, the password was wrong, or the account is locked - that distinction is a
-     * gift to anyone probing for valid addresses.
-     *
-     * <p>The token is returned in the <b>body</b>, not in a header, because the caller
-     * is expected to store it and send it later as {@code Authorization: Bearer ...}.
+     * 200, not 201: a login creates nothing. A refusal is a 401 that never says whether the email
+     * exists, the password was wrong, or the account is locked - that difference is a gift to
+     * anyone probing for valid addresses. The token travels in the body, because the client stores
+     * it and sends it later as {@code Authorization: Bearer ...}.
      */
     @PostMapping("/login")
-    public TokenResponse login(@RequestBody LoginRequest request) {
-        LoginService.IssuedToken issued = logins.login(request.email(), request.password());
+    public SessionResponse login(@RequestBody LoginRequest request) {
+        LoginService.IssuedSession session = logins.login(request.email(), request.password());
+        return SessionResponse.of(session);
+    }
 
-        return new TokenResponse(issued.accessToken(), "Bearer", issued.expiresInSeconds());
+    /**
+     * Trades the ticket for a new pair. Unknown, replayed, expired and revoked tickets answer the
+     * same 401, because "this token existed once" is already useful to an attacker. The ticket
+     * travels in the body, not a header: it is a claim ticket for this endpoint, not a bearer
+     * credential for the API. 200, because nothing addressable is created - the new ticket
+     * replaces the old one.
+     */
+    @PostMapping("/refresh")
+    public SessionResponse refresh(@RequestBody RefreshRequest request) {
+        RefreshTokenService.IssuedPair pair = sessions.refresh(request.refreshToken(), Instant.now());
+        return new SessionResponse(pair.accessToken(), "Bearer", pair.accessTokenExpiresInSeconds(),
+                pair.refreshToken(), pair.refreshTokenExpiresInSeconds());
     }
 
     public record LoginRequest(String email, String password) {
+    }
+
+    /**
+     * Ends this session; the ticket names the family, so nothing else is needed. 204 for every
+     * input that parses - real, expired, already revoked or garbage - so logout cannot probe which
+     * tokens exist, and a client may retry after a dropped connection. It leaves the access token
+     * alone: a stateless token cannot be recalled, which is why its lifetime is short and why 5.5
+     * exists.
+     */
+    @PostMapping("/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void logout(@RequestBody RefreshRequest request) {
+        sessions.logout(request.refreshToken(), Instant.now());
+    }
+
+    /** What the refresh door accepts: the ticket, and nothing else. */
+    public record RefreshRequest(String refreshToken) {
+    }
+
+    /**
+     * What login and refresh both return: a short pass and a long ticket. Kept separate from
+     * {@link TokenResponse} because a service token has no ticket, and a shared record would carry
+     * a field that is always {@code null}.
+     */
+    public record SessionResponse(String accessToken, String tokenType, long expiresInSeconds,
+                                  String refreshToken, long refreshTokenExpiresInSeconds) {
+
+        static SessionResponse of(LoginService.IssuedSession session) {
+            return new SessionResponse(session.accessToken(), "Bearer", session.accessTokenExpiresInSeconds(),
+                    session.refreshToken(), session.refreshTokenExpiresInSeconds());
+        }
     }
 
     /** {@code expiresInSeconds} lets a client refresh before the token dies, not after. */
@@ -92,23 +130,13 @@ public class AuthController {
     }
 
     /**
-     * Day 7.6, the second half: <b>a service proves it is itself</b>, then receives a
-     * token that says so.
+     * Day 7.6, the second half: a service proves it is itself and receives a token that says so -
+     * client-credentials in its smallest honest form, with no user involved.
      *
-     * <p>This is the client-credentials shape of OAuth2 in its smallest honest form:
-     * one shared key in, one short-lived token out. No user is involved, which is the
-     * point - a nightly purge or a webhook relay acts for nobody.
-     *
-     * <p><b>Two weaknesses stated rather than hidden.</b> (1) One symmetric key serves
-     * every service, so it proves "some trusted client", not "catalog specifically"; a
-     * per-service key table is the fix. (2) Rotation is manual - changing
-     * {@code exr.identity.service-key} invalidates every caller at once, which is why a
-     * real system moves this to an authorization server with per-client credentials and
-     * overlap windows.
-     *
-     * <p><b>Why a wrong key is a {@code BadCredentialsException}.</b> It maps to the
-     * same {@code 401 invalid-credentials} body as a failed login, so a caller guessing
-     * keys learns nothing about what went wrong.
+     * <p>Two weaknesses stated rather than hidden: one symmetric key serves every service, so it
+     * proves "some trusted client", not "catalog specifically"; and rotation is manual, so changing
+     * {@code exr.identity.service-key} locks out every caller at once. A wrong key answers the same
+     * 401 body as a failed login, so guessing learns nothing.
      */
     @PostMapping("/service-token")
     public TokenResponse serviceToken(@RequestHeader("X-Service-Key") String presentedKey,

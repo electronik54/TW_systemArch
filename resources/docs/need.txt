@@ -17,6 +17,11 @@
 #    postgress with hibernate and redis caching, spring security, oauth2 with OIDC and JWT,
 #    queues (SQS and kafka) and SNS, threading, access to 3rd party APIs, circuit breakers,
 #    rate limiting"
+#
+# SUPERSEDED IN ONE PLACE (rev 54): the cloud target is now **GCP**, not AWS — see `plan.md`
+# decision D-018. The AWS names in the wish-list above are kept verbatim because that is what
+# was asked for; the equivalents we actually build are Cloud Run, GKE Autopilot, Cloud SQL,
+# Memorystore, Pub/Sub and Secret Manager.
 
 =====================================================================
 COVERED — we build these hands-on in this project

@@ -1,7 +1,9 @@
 package com.kodegravity.exr.identity.infra;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import com.kodegravity.exr.common.security.RevokedSessionStore;
 import com.kodegravity.exr.identity.application.TokenService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,6 +18,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -24,22 +27,10 @@ import java.nio.charset.StandardCharsets;
 /**
  * The security policy for this service, written down instead of inherited.
  *
- * <p><b>What existed before this class.</b> With {@code spring-boot-starter-security}
- * on the classpath and no configuration, Boot applied its own chain: every URL
- * required authentication, a browser got a generated login form, and a single
- * user called {@code user} was created with a password printed at startup. That
- * is a safe default and a useless product — nothing can be public, and the
- * password changes on every restart.
- *
- * <p><b>Why a {@code SecurityFilterChain} bean and not
- * {@code WebSecurityConfigurerAdapter}.</b> The adapter, and its
- * {@code configure(HttpSecurity)} override, was removed in Spring Security 6.
- * Most tutorials online still show it; copying them produces code that does not
- * compile on Boot 3. The bean below is the supported form, and the lambda
- * arguments are the modern DSL.
- *
- * <p><b>Why this class lives in {@code infra}.</b> It configures a framework,
- * not a business rule. Nothing in {@code domain} should know that HTTP exists.
+ * <p>With the starter on the classpath and no config, Boot locks every URL and prints a
+ * generated password at startup - safe and useless. This class replaces that default with an
+ * explicit list, and lives in {@code infra} because it configures a framework, not a business
+ * rule. (The {@code WebSecurityConfigurerAdapter} shown in older tutorials no longer exists.)
  */
 @Configuration
 @EnableWebSecurity
@@ -55,55 +46,39 @@ public class SecurityConfig {
                                     RestAuthenticationEntryPoint entryPoint) throws Exception {
         http
                 /*
-                 * CSRF OFF, and the reason is not laziness.
-                 *
-                 * CSRF attacks work by making the BROWSER send a request with
-                 * credentials it sends automatically - a session cookie. This API is
-                 * stateless: no cookie is issued, and credentials arrive in an
-                 * Authorization header that a foreign page cannot add. So the attack
-                 * has no vehicle, and the token would only break every POST.
-                 *
-                 * The moment a cookie or a server-side session is introduced, this
-                 * line becomes a vulnerability - which is exactly why the rule is
-                 * written here rather than forgotten.
+                 * CSRF off because this API carries no cookie: credentials arrive in the
+                 * Authorization header, which a foreign page cannot set, so the attack has no
+                 * vehicle. Adding a session cookie turns this line into a vulnerability.
                  */
                 .csrf(AbstractHttpConfigurer::disable)
 
                 /*
-                 * No sessions at all. Each request must prove who it is, on its own.
-                 * That is what lets ten instances serve the same user without shared
-                 * state - the property every horizontal-scaled service depends on.
+                 * No server-side session: each request proves who it is on its own. That is
+                 * what lets ten instances serve the same user without shared state.
                  */
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
                 /*
-                 * The policy. `/public/**` is open; everything else needs a valid
-                 * identity. There is deliberately NO rule that says "except the API",
-                 * because a default-open rule is how internal endpoints end up on the
-                 * internet.
+                 * An explicit open list, not a pattern: every opening is a decision. Everything
+                 * else needs a valid identity - there is no "except the API" rule, which is how
+                 * internal endpoints end up on the internet.
                  */
                 .authorizeHttpRequests(auth -> auth
-                        // Open: the health-style probe, and the registration/login doors.
-                        // Every opening here is a decision, which is why it is written
-                        // as an explicit list rather than a pattern that could quietly
-                        // grow to cover more than intended.
+                        // Open: the probe, and the register/login doors.
                         .requestMatchers("/api/public/**", "/api/auth/**").permitAll()
                         .anyRequest().authenticated())
 
                 /*
-                 * WHAT A REFUSAL LOOKS LIKE. Without this line, Spring Security
-                 * writes its own 401: empty body, no correlation id - a client
-                 * cannot tell it apart from a dropped connection. The entry point
-                 * produces our RFC 7807 shape instead, with the id attached.
+                 * A refusal must look like our RFC 7807 body with a correlation id attached.
+                 * Without this line Spring writes its own 401 - empty body, no id - which a
+                 * client cannot tell apart from a dropped connection.
                  */
                 .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(entryPoint))
 
                 /*
-                 * TEMPORARY, until Day 5. HTTP Basic lets us prove authentication
-                 * works without inventing tokens yet: the browser prompts, the
-                 * credentials go in a header, and the same filter that will later read
-                 * a JWT reads them. Basic auth sends the password on EVERY request,
-                 * which is why it does not survive into production.
+                 * Still enabled so a password can be tried with curl and no token involved.
+                 * Basic resends the password on every request, so it must be gone before
+                 * production.
                  */
                 .httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
 
@@ -116,22 +91,9 @@ public class SecurityConfig {
     }
 
     /**
-     * The one component that ever sees a plaintext password: it turns it into a
-     * BCrypt digest, and later compares a typed password with a stored digest.
-     *
-     * <p><b>Why BCrypt and not MD5/SHA-256.</b> A fast hash is the wrong tool for
-     * passwords. SHA-256 is designed to be quick, so a stolen table can be
-     * attacked at billions of guesses per second on a GPU. BCrypt is deliberately
-     * slow, and its cost factor is a knob: the default here (10) means one hash
-     * costs tens of milliseconds - unnoticeable once at login, ruinous multiplied
-     * by millions of guesses. Raising it to 12 is roughly four times slower, which
-     * is why the number is chosen by measuring on real hardware, never by copying
-     * a tutorial.
-     *
-     * <p><b>The salt is inside the digest.</b> BCrypt generates a random salt per
-     * call and stores it in the output string, so two users with the same password
-     * get different hashes and one cracked hash teaches an attacker nothing about
-     * the next. Nothing extra to manage, nothing to keep secret.
+     * The only component that ever sees a plaintext password. BCrypt is deliberately slow (cost
+     * 10 is roughly tens of milliseconds) so a stolen table cannot be attacked at GPU speed, and
+     * each digest carries its own random salt, so equal passwords hash differently.
      */
     @Bean
     PasswordEncoder passwordEncoder() {
@@ -139,14 +101,8 @@ public class SecurityConfig {
     }
 
     /**
-     * Signs tokens. HMAC with one shared secret, because today the only verifier is a
-     * service we also deploy (5.3).
-     *
-     * <p><b>The tradeoff, stated once.</b> HMAC means every verifier holds the same
-     * secret, so any of them could also <em>mint</em> tokens. RSA fixes that - the
-     * signer keeps the private key and everyone else only has the public one - at the
-     * cost of key management and a slower signature. The decision moves to RSA on the
-     * day a service outside our deployment must verify tokens, not before.
+     * Signs tokens with HMAC, one shared secret. Every verifier therefore holds the power to
+     * mint, which is why 5.3 moves to RSA once something outside our deployment must verify.
      */
     @Bean
     JwtEncoder jwtEncoder(@Value("${exr.identity.jwt.secret}") String secret) {
@@ -154,18 +110,32 @@ public class SecurityConfig {
         return new NimbusJwtEncoder(new ImmutableSecret<>(key));
     }
 
+    // TokenService is a plain class, so it is assembled here rather than annotated with @Service.
     @Bean
     TokenService tokenService(JwtEncoder jwtEncoder,
+                              TokenProperties properties,
                               @Value("${exr.identity.jwt.issuer}") String issuer,
                               @Value("${exr.identity.jwt.audience}") String audience) {
-        return new TokenService(jwtEncoder, issuer, audience);
+        return new TokenService(jwtEncoder, issuer, audience, properties);
     }
 
     /**
-     * The same entry point the HTTP Basic filter uses, exposed so a controller can call
-     * it by hand. That is what makes {@code POST /api/auth/login} reuse everything from
-     * Day 4.3: the account-state check, the BCrypt comparison, the failure counter and
-     * the lockout - none of it is re-implemented, because none of it is bypassed.
+     * Identity's own denylist bean, replacing the one {@code exr-common} auto-configures (which backs
+     * off on {@code @ConditionalOnMissingBean}). The TTL is <b>derived</b> - {@code access +
+     * clock-slack} - so the marker in Redis can never be shorter than the access token it has to
+     * deny; a shorter one lets every revoked token work again once the marker expires.
+     */
+    @Bean
+    RevokedSessionStore revokedSessionStore(ObjectProvider<StringRedisTemplate> redis,
+                                            TokenProperties properties,
+                                            @Value("${exr.security.revocation.fail-open:true}") boolean failOpen) {
+        return new RevokedSessionStore(redis.getIfAvailable(), properties.revocationMarkerTtl(), failOpen);
+    }
+
+    /**
+     * Exposed so {@code POST /api/auth/login} authenticates by hand and reuses the whole Day 4.3
+     * path - account-state check, BCrypt comparison, failure counter, lockout - instead of
+     * re-implementing any of it.
      */
     @Bean
     AuthenticationManager authenticationManager(AuthenticationConfiguration configuration) throws Exception {

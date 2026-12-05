@@ -520,87 +520,90 @@ never would.
 
 ## 15. Where this database runs
 
-Short answer: **Amazon RDS for PostgreSQL, in a private subnet, with a separate one-off task that runs the migrations before each deploy.**
+Short answer: **Cloud SQL for PostgreSQL, with a private IP only, and a separate one-off job that runs the migrations before each deploy.**
 
 | Environment | Where the database lives | Why |
 |---|---|---|
 | **Local dev** | PostgreSQL in Docker Compose | free, disposable, and the *same version* as production — so "works locally, fails in prod" almost disappears |
 | **CI** | **Testcontainers** — a fresh container per test run | tests must not share a database, or they interfere with each other and flake |
-| **Dev / staging** | RDS `db.t4g.micro`, single-AZ, 7-day backups | cheap; correctness matters here, uptime does not |
-| **Production** | **RDS Postgres, Multi-AZ**, automated backups + point-in-time recovery, deletion protection ON | failover in ~1–2 minutes; restore to any second in the retention window |
+| **Dev / staging** | Cloud SQL `db-f1-micro`, single zone, 7-day backups | cheap; correctness matters here, uptime does not |
+| **Production** | **Cloud SQL, regional (HA)**, automated backups + point-in-time recovery, deletion protection ON | failover in ~1 minute; restore to any second in the retention window |
 
 ### What we are deliberately NOT doing
 
 | Option | Why not |
 |---|---|
-| Postgres in a container (ECS/Kubernetes) | container storage is temporary. A restart, a reschedule or a node failure can take the data with it. **Never for the system of record** |
-| Self-managed Postgres on EC2 | you then own backups, failover, patching, disk monitoring and 3am restores. That is a job, not a setting |
+| Postgres in a container (Cloud Run / Kubernetes) | container storage is temporary. A restart, a reschedule or a node failure can take the data with it. **Never for the system of record** |
+| Self-managed Postgres on a Compute Engine VM | you then own backups, failover, patching, disk monitoring and 3am restores. That is a job, not a setting |
 | One giant database for all services | that is the **distributed monolith** — a schema change breaks four services at once (`plan.md` §3.1) |
-| DynamoDB | we need joins and multi-row transactions; a different data model for a different problem |
+| Firestore / Bigtable | we need joins and multi-row transactions; a different data model for a different problem |
 
 ### Network placement — the part that matters most
 
 ```
 Internet
    |
- [ public subnet ]     ALB only
+[ Cloud Load Balancing ]   global, Google-managed certificate
    |
- [ private app subnet ]     ECS/EKS tasks — no public IP
-   |
- [ private data subnet ]    RDS + ElastiCache — no route to the internet at all
+[ Cloud Run services / GKE pods ]   no public database route
+   |  Serverless VPC Access connector (Cloud Run) / native VPC (GKE)
+[ private VPC ]
+   |  Private Service Access (private-IP peering)
+[ Cloud SQL + Memorystore ]   no public IP at all
 ```
 
-- RDS is **never publicly accessible** and has **no public IP**.
-- The security group allows port 5432 **only from the application's security group** — not from the VPC, not from `0.0.0.0/0`.
-- No bastion host. If an engineer needs `psql`, use **SSM Session Manager port-forwarding** or a temporary tunnel — no permanently open port to the internet.
+- Cloud SQL is created with **private IP only** — no public IP, no authorized networks for `0.0.0.0/0`.
+- Ingress is restricted to the service's identity: **IAM + the VPC firewall** allow port 5432 only from the connector/subnet that runs the services.
+- No bastion host. If an engineer needs `psql`, use the **Cloud SQL Auth Proxy** — it authorises with IAM instead of an open port.
 
-### Multi-AZ vs read replica — two different jobs
+### Regional (HA) vs read replica — two different jobs
 
-| | Multi-AZ | Read replica |
+| | Regional / HA | Read replica |
 |---|---|---|
 | Purpose | **availability** | **read scaling** |
 | Standby readable? | **no** — it just stands there until needed | yes |
-| Failover | automatic, ~1–2 min | manual promotion |
-| Costs | double the instance | another instance |
+| Failover | automatic, ~1 min | manual promotion |
+| Costs | two instances' worth | another instance |
 
-They are not alternatives — production can have both. Multi-AZ buys uptime; a replica buys throughput for the read-heavy catalogue.
+They are not alternatives — production can have both. Regional HA buys uptime; a replica buys throughput for the read-heavy catalogue.
 
 ### Connections — the trap nobody counts
 
 ```
-5 services × 6 tasks × 10 pooled connections = 300 connections
-A small RDS instance allows roughly 85–200
+5 services × 6 revisions × 10 pooled connections = 300 connections
+A small Cloud SQL instance allows roughly 100–250, depending on memory
 ```
 
-So: keep HikariCP pools **small** (5–10 per instance, not 50) and put **RDS Proxy** in front so hundreds of app connections multiplex onto a few database ones. Without this, a quiet Tuesday becomes an outage the day you scale the service.
+So: keep HikariCP pools **small** (5–10 per instance, not 50). GCP has **no RDS Proxy equivalent** — the Cloud SQL Auth Proxy authorises and encrypts, it does not pool — so the answer is small pools plus **PgBouncer** if you outgrow the instance's connection limit. Without this, a quiet Tuesday becomes an outage the day you scale the service.
 
 ### How migrations reach production
 
-**Never on application startup.** With six instances booting together, six Flyway runs race for the same lock, and a failing migration then blocks every instance from starting.
+**Never on application startup.** With six revisions booting together, six Flyway runs race for the same lock, and a failing migration then blocks every instance from starting.
 
 Instead, in the deploy pipeline, in this order:
 
 | Step | Action |
 |---|---|
-| 1 | Run Flyway as a **separate one-off task** (ECS run-task / init container / CI step) |
-| 2 | Only if it succeeds, roll out the new service tasks |
+| 1 | Run Flyway as a **separate one-off job** (a **Cloud Run job**, a GKE Job, or a CI step) |
+| 2 | Only if it succeeds, roll out the new Cloud Run revisions |
 | 3 | Old and new code must both work against the new schema → **expand / contract** (`plan.md` Day 18.6) |
 
 ### Secrets
 
-The master password lives in **AWS Secrets Manager**, rotated, and injected into the task at runtime via the IAM execution role — never in the repository, never in an image, never in an environment file. (Stronger option for later: **IAM database authentication**, where there is no password at all.)
+The master password lives in **Secret Manager**, rotated, and referenced by the Cloud Run service — never in the repository, never in an image, never in an environment file. (Stronger option for later: **Cloud SQL IAM database authentication**, where there is no password at all.)
 
 ### Cost ballpark (for `plan.md` §3.3's budget warning)
 
 | Item | Rough monthly |
 |---|---|
-| `db.t4g.micro`, single-AZ | ~$15 |
-| Same, **Multi-AZ** | ~$30 |
-| 20 GB gp3 storage | ~$2–3 |
-| Backups | free up to the storage size |
-| RDS Proxy | ~$0.015 per vCPU-hour |
+| `db-f1-micro`, single zone | ~$8–10 |
+| `db-custom-1-3840` (1 vCPU, 3.75 GB), single zone | ~$50 |
+| Same, **regional (HA)** | roughly double the instance price |
+| 20 GB SSD storage | ~$3–4 |
+| Backups | charged beyond the instance's storage size |
+| PgBouncer | your own Cloud Run job / small VM — no managed pooler |
 
-A small production database is roughly **$35–60/month** — one of the cheaper parts of the AWS bill, and one of the least worth self-hosting.
+A small production database is roughly **$50–110/month in GCP** (Cloud SQL is dearer than the RDS micro tier it replaces), and still one of the least worth self-hosting. **List prices move — re-check the GCP pricing page before quoting a number to anyone.**
 
 
 

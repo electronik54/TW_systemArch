@@ -7,10 +7,13 @@ import com.kodegravity.exr.identity.domain.UserRole;
 import com.kodegravity.exr.identity.domain.WeakPasswordException;
 import com.kodegravity.exr.identity.infra.UserRepository;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -43,6 +46,15 @@ public class UserAccountService {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
     }
+
+    @Transactional(readOnly = true)
+    public AccountDetails detailsOf(UUID id) {
+        return users.findById(id)
+            .map(u -> new AccountDetails(u.getId(), u.getEmail(),
+                u.getRole().name(), u.getStatus().name(), u.getCreatedAt()))
+            .orElseThrow(() -> new UsernameNotFoundException("No user " + id));
+    }
+
 
     /**
      * Creates an account and returns the stored user.

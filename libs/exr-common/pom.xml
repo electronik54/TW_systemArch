@@ -40,6 +40,18 @@
       <optional>true</optional>
     </dependency>
 
+    <!--
+      Redis, for the session denylist (Day 5.5). Deliberately NOT optional: both
+      services must be able to read the same "revoked" keys, and a denylist one
+      side can write and the other cannot read is worse than no denylist.
+      Lettuce connects lazily, so a service that never checks a session still
+      starts with no Redis running.
+    -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-redis</artifactId>
+    </dependency>
+
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>

@@ -16,6 +16,7 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import com.kodegravity.exr.common.security.RevokedSessionStore;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -98,7 +99,8 @@ public class SecurityConfig {
     @Bean
     JwtDecoder jwtDecoder(@Value("${exr.security.jwt.secret}") String secret,
                           @Value("${exr.security.jwt.issuer}") String issuer,
-                          @Value("${exr.security.jwt.audience}") String audience) {
+                          @Value("${exr.security.jwt.audience}") String audience,
+                          RevokedSessionStore revokedSessions) {
 
         SecretKey key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
 
@@ -116,7 +118,10 @@ public class SecurityConfig {
 
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(issuer),
-                audienceCheck));
+                audienceCheck,
+                // Day 5.5, last in the chain on purpose: a denylist lookup is a network
+                // hop, so nothing should pay for it until every free check has passed.
+                new SessionRevocationValidator(revokedSessions)));
 
         return decoder;
     }

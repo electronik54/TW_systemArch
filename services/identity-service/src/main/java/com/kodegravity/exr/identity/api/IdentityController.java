@@ -8,18 +8,12 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 /**
- * Two endpoints, and nothing else, so the security policy can be SEEN rather
- * than believed.
+ * Two endpoints, so the security policy can be seen rather than believed: {@code /api/public/ping}
+ * must answer without credentials, {@code /api/me} must not.
  *
- * <p>They exist because a security rule that nobody has requested is a rule
- * nobody can check. {@code /api/public/ping} must answer without credentials;
- * {@code /api/me} must not.
- *
- * <p>What is deliberately absent: any authentication code. There is no
- * {@code if (user == null)} here, no token parsing, no filter. The controller
- * is only reached when the chain has already decided the caller is allowed -
- * that is the whole point of putting the rule in the filter chain instead of in
- * every method.
+ * <p>No authentication code here - no null check, no token parsing, no filter. Each method is only
+ * reached once the chain has already allowed the caller, which is the point of keeping the rule in
+ * the chain instead of in every method.
  */
 @RestController
 @RequestMapping("/api")
@@ -32,10 +26,8 @@ public class IdentityController {
     }
 
     /**
-     * Whoever reaches this line is already authenticated, so the principal is
-     * available for free. Its name is what the filter chain resolved: with Basic
-     * auth today that is the username, and from Day 5 it will be a claim read out
-     * of a token.
+     * Whoever reaches this line is already authenticated, so the principal is free. The name is
+     * what the chain resolved: with Basic it is the username, with a token it is the subject claim.
      */
     @GetMapping("/me")
     public Map<String, String> me(Authentication authentication) {

@@ -1,6 +1,7 @@
 package com.kodegravity.exr.identity.application;
 
 import com.kodegravity.exr.identity.domain.UserRole;
+import com.kodegravity.exr.identity.infra.TokenProperties;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -45,8 +47,12 @@ class TokenServiceTest {
     private static final String ISSUER = "exr-identity";
     private static final String AUDIENCE = "exr-api";
 
+    // Built by hand so the test does not depend on application.yml: 15m / 5m / 30d / 5m.
+    private static final TokenProperties PROPERTIES = new TokenProperties(
+            Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofDays(30), Duration.ofMinutes(5));
+
     private final TokenService tokenService = new TokenService(
-            new NimbusJwtEncoder(new ImmutableSecret<>(KEY)), ISSUER, AUDIENCE);
+            new NimbusJwtEncoder(new ImmutableSecret<>(KEY)), ISSUER, AUDIENCE, PROPERTIES);
 
     private final JwtDecoder decoder =
             NimbusJwtDecoder.withSecretKey(KEY).macAlgorithm(MacAlgorithm.HS256).build();
@@ -56,7 +62,7 @@ class TokenServiceTest {
     void tokenCarriesTheClaims() {
         UUID userId = UUID.randomUUID();
 
-        String token = tokenService.issueAccessToken(userId, "alice@example.com", UserRole.FREE_USER);
+        String token = tokenService.issueUserAccessToken(userId, "alice@example.com", UserRole.FREE_USER, UUID.randomUUID());
 
         // header . payload . signature
         assertThat(token.split("\\.")).hasSize(3);
@@ -75,7 +81,7 @@ class TokenServiceTest {
     @Test
     @DisplayName("changing the payload invalidates the signature, so the token stops decoding")
     void tamperedPayloadIsRejected() {
-        String token = tokenService.issueAccessToken(UUID.randomUUID(), "bob@example.com", UserRole.PAID_USER);
+        String token = tokenService.issueUserAccessToken(UUID.randomUUID(), "bob@example.com", UserRole.PAID_USER, UUID.randomUUID());
         String[] parts = token.split("\\.");
 
         // Flip one character inside the payload, leaving it valid base64url so the
