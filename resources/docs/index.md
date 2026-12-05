@@ -11,7 +11,7 @@
 local events**, and notifies subscribers before they miss them — by email and calendar reminder.
 
 It is *also* deliberately a **learning vehicle**: the product is the excuse, production-grade
-system design is the point. Java 21 + Spring Boot 3 microservices on AWS.
+system design is the point. Java 21 + Spring Boot 3 microservices on GCP.
 
 ## 2. Read these in this order
 
@@ -40,7 +40,7 @@ This table is a convenience copy — if the two ever disagree, `plan.md` wins.
 
 Microservices from a monorepo: `api-gateway`, `identity`, `catalog`, `notification`, `payment`
 (+ an optional thin `graphql-bff`). Database per service, Kafka for domain events via a
-**transactional outbox**, SQS/SNS for fan-out and delayed reminders, Redis for cache +
+**transactional outbox**, Pub/Sub for fan-out and delayed reminders, Redis for cache +
 rate limiting + idempotency. Rationale and guardrails: `plan.md` §3, §3.1, §3.4.
 
 ## 5. Repository layout
@@ -52,7 +52,7 @@ mvnw / mvnw.cmd          Maven wrapper (Maven pinned to 3.9.15)
 libs/exr-common/         shared plumbing (request ids, error shape) — NEVER domain code
 services/catalog-service/ catalog domain: entities, repositories (JPA + a JDBC search), Flyway V1–V3, a bearer-token resource server, Testcontainers base class
 services/identity-service/ users + lockout, register/login/service-token endpoints, TokenService, SecurityConfig, Flyway V1–V2
-infra/                   docker-compose for local dev, Terraform for AWS (not yet created)
+infra/                   docker-compose for local dev, Terraform for GCP (not yet created)
 ui/web/                  React + TypeScript SPA (not yet created)
 resources/docs/          index.md · plan.md · projectDetails.md · need.txt · git-workflow.md · git_recap.md · catalog/schema.md
 ```
@@ -87,9 +87,31 @@ The full list is `plan.md` §1. The six that cause real damage if forgotten:
    data-and-control flow diagram, then wait. Code that arrives before the concept is a code
    dump with a smile.
 
-Also: `plan.md` §1.1 records that threading, third-party API access and circuit breakers are
-**three separate topics** — do not re-bundle them.
+8. **Say which file holds what before explaining any mechanism** (`teaching-protocol.md`
+   rule 6). Questions of the shape *"why do we have class X when the value is already in
+   `application.yml`?"* get one sentence of division of labour first — *"the YAML holds the
+   values; the class holds the defaults and the rules"* — and the mechanism second. Added
+   after `TokenProperties`, where that sentence arrived as the fourth of four points and the
+   user answered *"this simple explanation is what i was looking for"*: the content was right,
+   the order was wrong, and order is what a reader needs when they are already lost.
 
+9. **Comments are short, specific and in front of the thing** (`teaching-protocol.md`,
+   "Comment style"). Specific means naming the real object — *the revoked-session marker in
+   Redis*, not *the marker*. Short means one or two lines for a field or a statement, four at
+   most for a class; anything longer is a paragraph and belongs in `plan.md`. In front means
+   above the YAML key or the line of code, never trailing. Added 2026-12-05, on the user's
+   instruction to restyle every comment in the project after `clock-slack` was described only
+   as "the marker" and the user had to ask *which* marker.
+
+10. **A question may use only material already taught** (`teaching-protocol.md` rule 7). No
+    question may lean on a topic scheduled for a **later day** — not just on an untaught word.
+    Added 2026-12-05 after three unanswerable questions in one session: `props.access()` before
+    the wiring existed, *Cloud Run vs GKE* to someone with no cloud experience, and Terraform
+    block types one day before Day 17 (*"i have not learned terraform yet so i cannot answer that
+    question yet"*). The right move is to answer it yourself and **park the question** in
+    `plan.md` beside the day that makes it fair.
+
+Also: `plan.md` §1.1 records that threading, third-party API access and circuit breakers are
 **three separate topics** — do not re-bundle them.
 
 ## 7. How to resume work

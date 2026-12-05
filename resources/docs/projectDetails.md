@@ -108,7 +108,7 @@ Ingestion rules:
 ## 8. Notifications & reminders
 
 - **Triggers:** new event matching a subscription; event date/status change; approaching release date (lead time); tier/payment confirmations.
-- **Channels (v1):** email (SES/SMTP; local = MailHog or LocalStack SES), in-app notification centre, calendar (`.ics` feed URL + per-event download). Web push is a stretch goal.
+- **Channels (v1):** email (third-party transactional provider — GCP has no SES equivalent; local = MailHog/Mailpit), in-app notification centre, calendar (`.ics` feed URL + per-event download). Web push is a stretch goal.
 - **Delivery rules:** user-timezone aware; per-channel opt-in; quiet hours; **deduplication** (the same event + same change must never notify twice); retries with backoff, then DLQ.
 - **Guarantee:** at-least-once delivery with an idempotent consumer → effectively-once user-visible behaviour.
 
@@ -128,7 +128,7 @@ Ingestion rules:
 - Trigger a manual re-sync for a source/category; view ingestion job status and failures.
 - User management: search, view, change tier, suspend/reactivate, force logout (token revocation).
 - Audit log of every privileged action.
-- Developer-only: feature flags, retention/TTL config, replay a Kafka topic or an SQS DLQ.
+- Developer-only: feature flags, retention/TTL config, replay a Kafka topic or a Pub/Sub dead-letter subscription.
 
 ## 11. UX outline (thin — the user is not focused on UI)
 
@@ -150,9 +150,9 @@ Ingestion rules:
 1. Page-based vs cursor pagination for the catalogue? *(Day 3)*
 2. Do subscriptions live in `catalog` (near events) or `identity` (near entitlements)? *(Day 8)*
 3. Synchronous entitlement check vs tier claim inside the JWT vs cached entitlement? *(Day 7–8)*
-4. Kafka **and** SQS, or just one? Both are learning goals, so they are scoped to different jobs. *(Day 11–12)*
+4. Kafka **and** Pub/Sub, or just one? Both are learning goals, so they are scoped to different jobs. *(Day 11–12)*
 5. Calendar: feed URL only, or also push reminders by email? *(Day 13)*
-6. ECS Fargate vs EKS as the deployed target — Terraform will show both, but one must be the default. *(Day 17)*
+6. **Cloud Run vs GKE Autopilot** as the deployed target. **Settled (rev 55): Cloud Run** — fewer moving parts, scales to zero (pennies when idle), still teaches revisions + traffic split for blue/green. **Kubernetes/GKE and AWS are bonus sessions at the end of the programme**, not part of the main path, so nothing is blocked by the choice. *(Day 17)*
 7. Retention windows per source: exact `retentionDays` / `cacheTtl` values. *(Day 2, Day 9)*
 
 
