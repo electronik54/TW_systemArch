@@ -76,4 +76,19 @@ public class CatalogProbeController {
     public Map<String, String> adminPing(@AuthenticationPrincipal Jwt jwt) {
         return Map.of("admin", "yes", "sub", jwt.getSubject());
     }
+
+    /**
+     * Day 5.4b: the ladder, made visible in one request.
+     *
+     * <p>This door asks for {@code GUEST}, the weakest role. A token holding
+     * {@code FREE_USER} opens it - not because it holds that role, but because
+     * {@code SecurityConfig.roleHierarchy()} says a stronger role carries every weaker one.
+     * Before that bean existed the very same token was refused with {@code 403}, which is
+     * the difference between a ladder that is written down and a ladder that is enforced.
+     */
+    @GetMapping("/catalog/guest/ping")
+    @PreAuthorize("hasRole('GUEST')")
+    public Map<String, String> guestPing(@AuthenticationPrincipal Jwt jwt) {
+        return Map.of("guest", "yes", "sub", jwt.getSubject());
+    }
 }
